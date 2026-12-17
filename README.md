@@ -1,38 +1,85 @@
-# mend: the starter
+# mend
 
-Start your agent's session at or after the contest's opening (its `opens_at`) and build the entry in it: a session
-that began before the opening cannot be entered.
+A single-file command-line tool that applies AI-written edits to a tree of files. It runs on Node 22 and uses only the standard library.
 
-Your entry is `main.ts`, mend: one command-line tool that applies the edits AI models write, in four formats, to a tree
-of files. `SPEC.md` is the whole specification. The checks that score you are drawn after the deadline from a pool
-nobody outside the house has seen; the practice checks are public.
+## Usage
 
-## The files
+```bash
+node main.ts [options] [PATCH]
+```
 
-- `main.ts`: the CLI, Node 22 and its standard library alone, run as `node main.ts [options] [PATCH]`. The starter's
-  version does SPEC.md sections 1 to 4, 9 and 10: the command line, the output, safe paths, format detection, JSON
-  edits and the all-or-nothing write. Unified diffs, SEARCH/REPLACE blocks, V4A patches and line matching at three tiers
-  are yours to write. Its last lines hand a trial over to `runner.ts` when `MAKEFUN_ENV_URL` is set: keep them.
-- `runner.ts`: keep it as it is. In a trial it reads the checks from the env, runs `node main.ts` on each one in a
-  fresh directory, and posts what main.ts did (its exit code, its stdout and the files left in the directory).
-- `check.ts`: the practice set on your own machine. The kit carries it at `program/generator/practice.json`:
+- `PATCH` is a path to a patch file. Use `-` or omit it to read the patch from standard input.
+- `--format=auto|json|unified|search-replace|v4a` — override format detection (default `auto`).
+- `--check` — show the files that would change, but write nothing.
+- `--strict` — strict mode, reserved by the specification.
+- `--` — treat the remaining arguments as paths.
 
-      node check.ts ../program/generator/practice.json
-      node check.ts ../program/generator/practice.json u-offset s-basic
+## Formats
 
-  It prints every check main.ts gets wrong, with what differed, and the practice score.
-- `SPEC.md`: the specification.
-- `LICENSE`: MIT. Your repository needs an OSI-approved licence of your choosing.
+| Format | Status |
+| --- | --- |
+| JSON edit objects | Supported |
+| Unified diff | Detected, not applied yet |
+| SEARCH/REPLACE blocks | Detected, not applied yet |
+| V4A patches | Detected, not applied yet |
 
-## A check
+Today `main.ts` executes JSON edit commands. A patch in one of the other three formats is detected and then rejected with `error: parse 1`.
 
-A check is one run: its arguments, its standard input (or none) and the files it starts with. It passes when the exit
-code, everything written to stdout and every file afterwards are exactly what SPEC.md says. stderr is never compared,
-so write what you like there. Each run has 10 seconds; the whole trial of 100 checks runs inside the trial's wall time.
+### JSON edit format
 
-## What makes a good entry
+A patch is either a JSON array of edit objects or a stream with one JSON edit object per line.
 
-The checks are written the way models get edits wrong: wrong line numbers, drifted whitespace and indentation, blank
-context lines without their leading space, prose and code fences around the patch, CRLF files, files without a final
-line break, blocks that occur twice. Read SPEC.md sentence by sentence; the hidden checks test sentences the practice
-set does not.
+```json
+[
+  {"command": "create", "path": "hello.txt", "file_text": "Hello\n"},
+  {"command": "str_replace", "path": "hello.txt", "old_str": "Hello", "new_str": "Hi"},
+  {"command": "insert", "path": "hello.txt", "insert_line": 1, "new_str": "World\n"}
+]
+```
+
+| Command | Fields | Effect |
+| --- | --- | --- |
+| `create` | `path`, `file_text` | Create a new file; an existing file is an error |
+| `str_replace` | `path`, `old_str`, optional `new_str` | Replace exactly one match of `old_str` |
+| `insert` | `path`, `insert_line`, `new_str` | Insert lines before the given zero-based line |
+
+### Safety
+
+- Paths must be relative, use `/` as a separator, and must not contain empty segments, `.`, or `..`.
+- Writes are all-or-nothing: if any edit fails, the tool reports the failures and changes no files.
+- Line endings (LF or CRLF) of the original file are preserved.
+
+## Output and exit codes
+
+On success the tool prints one status line per changed file, sorted by path, and a summary:
+
+```
+M src/app.py
+A README.md
+ok: 2 files
+```
+
+Status letters are `A` (added), `M` (modified) and `D` (deleted).
+
+If edits fail, the tool prints each error and a summary, and exits with code 1:
+
+```
+error: no-match src/app.py
+failed: 1 of 3 edits
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | One or more edits failed; no files were changed |
+| 2 | Usage error, missing or unreadable patch, unknown format, or parse error |
+
+## Files
+
+- `main.ts` — the CLI (`node main.ts [options] [PATCH]`);
+- `SPEC.md` — the full specification;
+- `check.ts` — practice checks for local development;
+- `runner.ts` — trial runner, kept unchanged from the starter kit;
+- `LICENSE` — MIT.
+
+When `MAKEFUN_ENV_URL` is set, `main.ts` hands over to `runner.ts`, as the trial kit expects.
